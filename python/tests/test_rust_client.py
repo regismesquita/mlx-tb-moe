@@ -382,8 +382,10 @@ class RustClientTests(unittest.TestCase):
                         self.assertIsInstance(py_client, TbWeightClient)
                         self.assertIn("bytes_fetched", py_client.stats())
                 with patch.dict(os.environ, {"OMLX_TB4_CLIENT": "rust", "TBMOE_CLIENT_LIB": "/nonexistent/libtbmoe.dylib"}):
-                    with open_tb_client(endpoint, streams=4) as fb_client:
-                        self.assertIsInstance(fb_client, TbWeightClient)
+                    with self.assertLogs("mlx_tb_moe.omlx_adapter", level="WARNING") as logs:
+                        with open_tb_client(endpoint, streams=4) as fb_client:
+                            self.assertIsInstance(fb_client, TbWeightClient)
+                    self.assertIn("falling back to Python TbWeightClient", logs.output[0])
                 with patch.dict(os.environ, {"OMLX_TB4_CLIENT": "rust"}):
                     with open_tb_client(endpoint, streams=8) as client:
                         self.assertIsInstance(client, RustTbWeightClient)

@@ -98,6 +98,31 @@ Tested across three progressive storage/streaming tiers using `bench/run_dsv41_b
 
 *\*Identical cautious behavior (`read_file` before blind `patch`) across all three modes, confirming bit-consistent sampling.*
 
+### 3.3 Mode C Controlled Eviction A/B: `SLRU` vs Stock `oMLX` Decayed-LFU (`26/384` Slots)
+
+| Metric (`DeepSeek-V4.1`, Mode C `26/384` Slots, Clean Matched Cache) | `OMLX_TB4_EVICTION=slru` (`20%/80%`) | **Stock `oMLX` Decayed-LFU** | Verdict |
+|---|---:|---:|---|
+| Cold / Warm Decode (`64` tok) | `2.38` / `2.10 tok/s` (`1.59` wall) | `2.04` / `2.10 tok/s` (`1.60` wall) | Dead-even warm |
+| Prefill `512` / `2048` / `4096` (`needle=True`) | `32.80` / `73.86` / `78.26 tok/s` | **`32.82` / `83.30` / `90.20 tok/s`** | **LFU wins (`+12.8%` 2K, `+15.3%` 4K)** |
+| Cumulative Slot Hit Rate (`40` banks) | `42.28%` (`2,669.6 GiB` NVMe read) | **`43.39%` (`2,534.7 GiB` NVMe read)** | **LFU wins (`+1.11 pp`, `-135 GiB` read)** |
+| Tool Probes / Peak Probe / MTP | `4/5` / `3.07` (`read`) / `82.62%` | `4/5` / `3.01` (`read`) / `79.61%` | Exact `4/5` parity |
+
+*Root cause:* At `6.8%` capacity (`26` slots), SLRU's `20%` probation segment has `5` slots (`< top_k = 6`), causing cold tokens to overflow into `protected`; continuous exponentially-decayed LFU avoids that probation cliff.
+
+### 3.4 Standalone Pure-MLX `DeepSeek-V4.1-Flash` + `DSpark` MTP (Zero `oMLX` Runtime Imports)
+
+Executed live on M1 Max against the real `432.04 GB` `DeepSeek-V4.1-Flash-1017-oQ4e-mtp` checkpoint via `bench/bench_dsv41_standalone.py` (`--expert-source local --engram-source tb4 --slots 26 --policy slru --enable-mtp`, verified `"omlx" not in sys.modules`):
+
+| Metric (`DeepSeek-V4.1-Flash` `748B` 4-Bit Standalone Pure-MLX v1) | Measured Result | Notes |
+|---|---:|---|
+| **Greedy Parity vs `oMLX 0.8.5` (`p1`, `22` tok, non-MTP & `--enable-mtp`)** | **`22 / 22` (`100.0%`)** | `0` token divergence (`max_abs_logprob_diff = 0.1083`) |
+| **Greedy Parity vs `oMLX 0.8.5` (`p2`, `32` tok, `--enable-mtp`)** | **`20 / 20` prefix match** | Flipped only on a `25.7%` BF16 tie at step 21 and reconverged |
+| **Cold Model Load** | **`6.25 s`** | **`3.04×` faster** than `oMLX`'s `19.03 s` (`37.15 GiB` active, `0` swap) |
+| **Native Rust `SLRU` Page Table (`26` slots, `os.preadv`)** | **`55.42%` hit rate** | `55,070` hits / `44,290` misses; `3.33 GB/s` avg (`5.39 GB/s` peak) NVMe |
+| **Remote TB4 `RemoteEngramTable` (`TBMOE v1`)** | **`0.838 ms` p50** | `7.913 ms` p99; `3.18 MB` total remote bytes |
+| **`DSpark` 3-Layer MTP** | **`3.50 tok/step`** | `45/85 = 52.94%` accept, deterministic cold & warm |
+| **v1 Throughput (`104`-tok prompt, `64`-tok cold / warm)** | **`0.204` / `0.203 tok/s`** (`4,904 ms` TPOT) | Prefill `1.63` / `1.49 tok/s` (`TTFT 63.7s` / `69.8s`); `196.6 s` in per-layer `preadv → numpy → mx.array → slice_update` copies (clear v2 zero-copy `memoryview` optimization target) |
+
 ---
 
 ## 4. Live Multi-Turn WebChat Stress Test: Model-Swap Web Search & SSD KV Cache Persistence

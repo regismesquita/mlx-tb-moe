@@ -394,6 +394,13 @@ class EngramAndOmlxTests(unittest.TestCase):
                             native_plans.append(str(path))
                             self.is_native = True
 
+                    class OrigSlots:
+                        def ensure_ids(self, ids):
+                            raise AssertionError("the routing test should not allocate expert slots")
+
+                        def _resize(self, capacity):
+                            raise AssertionError("the routing test should not resize expert slots")
+
                     mod_omlx = ModuleType("omlx")
                     mod_disc = ModuleType("omlx.model_discovery")
                     mod_disc._missing_weight_shards = lambda d: ("should_not_run",)
@@ -407,6 +414,7 @@ class EngramAndOmlxTests(unittest.TestCase):
                     mod_stor.TensorFile = OrigTensorFile
                     mod_load.TensorFile = OrigTensorFile
                     mod_moe.ExpertOffloadPlan = OrigPlan
+                    mod_moe._ExpertSlots = OrigSlots
                     mod_res.header_with_offset = lambda fn, sz, mt: ({"local": fn}, 16)
                     mod_res.checkpoint_signature = lambda mp: tuple(
                         sorted((str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in Path(mp).glob("*.safetensors"))

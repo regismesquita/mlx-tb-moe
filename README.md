@@ -19,6 +19,7 @@ This repo is the story and working Rust + Python/MLX code from trying to answer 
 | **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode A (Pure TB4, `0 GB` local weights)** | `0.34 – 0.47` | `2,128 – 2,941 ms` | `5.2 – 16.8` | `141 – 160 s` | Only `6.5 MB` metadata on laptop; `2.69 TB` streamed over TB4, `0` swap |
 | **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode B (TB4 + `100 GiB` Local Expert Cache)** | `1.10 – 1.67` | `599 – 909 ms` | `6.8 – 19.7` | `108 – 136 s` | **`3.88×`** faster; **`-60.7%`** TB4 traffic (`1.64 TB` absorbed by NVMe cache) |
 | **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode C (Local Experts + Remote TB4 Engram)** | **`2.14 – 3.06`** | **`327 – 467 ms`** | **`34.0 – 83.2`** | **`21.7 – 32.1 s`** | **`6.51×`** faster; all `288 GiB` experts local, **all `123 GB` Engram remote over TB4** (`43.4 MiB` traffic!) |
+| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Standalone Pure-MLX v1 (`0` `oMLX` imports)** | `0.20` | `4,904 ms` | `1.5 – 1.6` | `63.7 – 69.8 s` | **`6.25 s`** cold load (`3.04×` faster), **`22/22` (`100%`)** exact parity vs `oMLX`, `55.4%` Rust `SLRU` hit, `3.50 tok/step` `DSpark` |
 | **WebChat Multi-Turn Search (`18.8K` ctx, `DSv4.1 ↔ Qwen4` Swap)** | **`2.14 – 2.90`** | **`345 – 467 ms`** | — | `31 – 63 s` | **`24.5 s`** full 64 GiB swap, **`99.53%–99.99%`** SSD KV restore in **`6–17 ms`** |
 
 ---
@@ -127,6 +128,34 @@ Mode A ran at `0.34–0.47 tok/s` even though our TB4 wire already proved `4.392
 
 Moving **only** the `80` dense + routed-expert shards (`287.92 GiB`) onto M1 Max's `6 GB/s` internal NVMe while keeping **100% of the `122.88 GB` Engram tables (`00001..00002`) permanently remote over TB4** (**Mode C**, `OMLX_TB4_LOCAL_FIRST=1`) delivered a **`6.5×` jump to `2.14–3.06 tok/s` decode (`327–467 ms` TPOT) and `83.2 tok/s` prefill** — while Engram consumed just **`43.42 MiB` over TB4 across 12 prompts** (`470,000×` fewer bytes than routed experts!).
 
+#### Controlled Eviction A/B on Mode C: Our `SLRU` vs `oMLX` Decayed-LFU (`26/384` Slots)
+Since `SLRU` beat `LRU` decisively on `Qwen4-35B-A3B` at `12.5%` RAM (`32/256` slots), we hooked `OMLX_TB4_EVICTION=slru` (`20%` probation / `80%` protected) into `oMLX`'s `_ExpertSlots` and ran a matched A/B against stock `oMLX` exponentially-decayed LFU at `6.8%` RAM (`26/384` slots):
+
+| Metric (`DeepSeek-V4.1`, Mode C `26/384` Slots, Matched Cache) | `OMLX_TB4_EVICTION=slru` (`20%/80%`) | **Stock `oMLX` Decayed-LFU** | Takeaway |
+|---|---:|---:|---|
+| Cold / Warm Decode (`64` tok) | `2.38` / `2.10 tok/s` | `2.04` / `2.10 tok/s` | Dead-even warm (`2.10` vs `2.10`) |
+| Prefill `512` / `2048` / `4096` (`needle=True`) | `32.80` / `73.86` / `78.26 tok/s` | **`32.82` / `83.30` / `90.20 tok/s`** | **LFU wins (`+12.8%` 2K, `+15.3%` 4K)** |
+| Cumulative Slot Hit Rate (`40` layers) | `42.28%` (`2,670 GiB` read) | **`43.39%` (`2,535 GiB` read)** | **LFU wins (`+1.11 pp`, `-135 GiB` NVMe!)** |
+
+**Why LFU won at `6.8%` capacity:** With only `26` slots/layer, a `20%` SLRU probation queue holds just **`5` slots — smaller than `top_k = 6`** — so cold tokens immediately spill into `protected`. `oMLX`'s continuous exponentially-decayed hotness score ranks all `26` slots without a `< top_k` probation cliff!
+
+---
+
+### Act IV-B — Implementing `DeepSeek-V4.1-Flash` + `DSpark` From Scratch (Zero `oMLX` Imports!)
+To close the loop and prove our own Rust `SLRU` Paged Experts + Remote Engram engine can run **`DeepSeek-V4.1-Flash` (`748B` 4-bit) completely standalone without `oMLX`**, we wrote a clean, from-scratch pure-MLX implementation in [`python/mlx_tb_moe/models/deepseek_v41/`](python/mlx_tb_moe/models/deepseek_v41/) (13 files, full `mHC` Sinkhorn-Knopp, `CED`/`CSA2` compressor + top-512 indexer + YaRN RoPE, `RemoteEngramTable`, `sqrtsoftplus`/`noaux_tc` MoE wired straight into `libtbmoe_client`'s Rust `SLRU` page table via `os.preadv` or TB4, and 3-layer `DSpark` MTP — inspired by and crediting `DeepSeek-AI` and `jundot/omlx` Apache-2.0):
+
+- **Verified Zero `oMLX` Dependency (`"omlx" not in sys.modules`) & `55/55` Python Tests PASS.**
+- **Live M1 Max Greedy Parity vs `oMLX 0.8.5` (on the real `432 GB` 748B checkpoint):**
+  - Prompt 1 (`22` tok, non-MTP): **`22 / 22` (`100.0%` exact token match, `0` divergence)**.
+  - Prompt 1 (`22` tok, `--enable-mtp` `DSpark`): **`22 / 22` (`100.0%` exact token match vs BOTH `oMLX` AND standalone non-MTP!)**.
+  - Prompt 2 (`32` tok, `--enable-mtp` `DSpark`): **`20 / 20` consecutive exact tokens** (diverging only on a `25.7%` BF16 tie at step 21 and immediately reconverging).
+- **Live M1 Max Standalone Benchmark (`26` Rust `SLRU` slots, local NVMe experts + remote TB4 Engram):**
+  - **Cold Load:** **`6.25 s`** (**`3.04×` faster than `oMLX`'s `19.03 s`!**), `37.15 GiB` MLX active, **`0` new swap**.
+  - **Rust `SLRU` Page Table:** **`55.42%` hit rate** (`55,070` hits / `44,290` misses), **`3.33 GB/s` avg (`5.39 GB/s` peak)** NVMe.
+  - **Remote TB4 Engram (`TBMOE v1`):** **`0.838 ms` p50**, `3.18 MB` total remote traffic.
+  - **`DSpark` 3-Layer MTP:** **`3.50 tok/step`** (`52.94%` accept).
+  - **Honest v1 Speed (`0.204 tok/s`, `4,904 ms` TPOT) vs `oMLX` (`2.14–3.06 tok/s`):** Profiling cleanly isolated the `10×` gap to v1's per-layer `preadv → numpy → mx.array → slice_update` host copies (`196.6 s` across `2,952` fetches) + pure-MLX reference attention vs `oMLX`'s direct `memoryview` zero-copy Metal slot views, async `read_ahead`, and fused Metal kernels — leaving a crystal-clear optimization path for v2!
+
 ---
 
 ### Act V — Making a 2–3 tok/s Giant Actually Usable (WebChat + Model-Swap Search + SSD KV Cache)
@@ -204,7 +233,19 @@ python3 scripts/launch_omlx_tb4.py serve \
   --host 127.0.0.1 --port 18100
 ```
 
-### 5. Launch the Local WebChat (With Model-Swap Web Search & SSD KV Cache)
+### 5. Run Our Standalone Pure-MLX `DeepSeek-V4.1-Flash` Engine (Zero `oMLX`!)
+```bash
+# Direct CLI generation using our Rust SLRU Paged Experts + Remote TB4 Engram
+PYTHONPATH="$PWD/python" python3 -m mlx_tb_moe.models.deepseek_v41.generate \
+  --model /path/to/local/DeepSeek-V4.1-Flash-1017-oQ4e-mtp \
+  --expert-source local \
+  --engram-source tb4 \
+  --tb4-addr "[fe80::<server-ipv6>%bridge0]:9555" \
+  --slots 26 --policy slru --enable-mtp \
+  --prompt "Explain paged experts in two sentences."
+```
+
+### 6. Launch the Local WebChat (With Model-Swap Web Search & SSD KV Cache)
 ```bash
 # Optional: export TAVILY_API_KEY=... (falls back automatically to zero-key DuckDuckGo)
 WEBCHAT_HOST=0.0.0.0 \
@@ -219,11 +260,12 @@ WEBCHAT_SUMMARIZER_MODEL=Qwen4-35B-A3B-oQ4e-mtp \
 
 ## Deeper Reading
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Exact `DeepSeek-V4.1-Flash` byte budgets, `TBMOE v1` wire framing, SGLang Paged Experts memory model, and `oMLX` hook seams.
-- **[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md)** — Full tables for `tbxfer`, `TBMOE v1`, 40-layer `Qwen4-35B-A3B` ablations (`v1 → v2 → v2.1`), `DeepSeek-V4.1-Flash` Modes A/B/C, the 5-turn `18.8K`-token WebChat SSD KV cache stress test, and the 64 GiB hardware roofline.
+- **[docs/DSV41_MODEL_SPEC.md](docs/DSV41_MODEL_SPEC.md)** — Complete mathematical & tensor-key specification for our standalone pure-MLX `DeepSeek-V4.1-Flash` + `DSpark` MTP implementation.
+- **[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md)** — Full tables for `tbxfer`, `TBMOE v1`, 40-layer `Qwen4-35B-A3B` ablations (`v1 → v2 → v2.1`), `DeepSeek-V4.1-Flash` Modes A/B/C, Mode C `SLRU` vs `oMLX` LFU A/B, standalone pure-MLX `DeepSeek-V4.1` parity & benchmarks, the 5-turn `18.8K`-token WebChat SSD KV cache stress test, and the 64 GiB hardware roofline.
 
 ## Credits & Attribution
 See **[NOTICE](NOTICE)** for full open-source attributions. In particular:
-- **[oMLX](https://github.com/jundot/omlx) (Apache-2.0)** provided the unmodified `DeepSeek-V4.1` Metal runtime, `_ExpertSlots` in-RAM slot-bank, `DSpark` MTP, and persistent paged SSD KV cache used in the Mode A/B/C benchmarks (extended across Thunderbolt 4 via our non-destructive in-memory hooks).
+- **[oMLX](https://github.com/jundot/omlx) (Apache-2.0)** provided the unmodified `DeepSeek-V4.1` Metal runtime, `_ExpertSlots` in-RAM slot-bank, `DSpark` MTP, and persistent paged SSD KV cache used in the Mode A/B/C benchmarks, and served as the architectural reference for our standalone pure-MLX implementation in `python/mlx_tb_moe/models/deepseek_v41/` (all files carry explicit SPDX `Apache-2.0` & attribution headers).
 - **[SGLang](https://github.com/sgl-project/sglang) (Apache-2.0)** inspired our standalone Rust + MLX Paged Experts virtual-memory slot-bank (`client-rs/` + `python/mlx_tb_moe/`).
 - **[DeepSeek-AI](https://huggingface.co/deepseek-ai)** & **[mlx-community](https://huggingface.co/mlx-community/DeepSeek-V4.1-Flash-1017-oQ4e-mtp)** for the `DeepSeek-V4.1-Flash` architecture and 4-bit MLX checkpoint.
 - **[Apple MLX](https://github.com/ml-explore/mlx) (MIT)** for Apple Silicon execution and native `mx.gather_qmm`.

@@ -19,14 +19,215 @@ Verified oMLX 0.8.5 hook seams (inspected 2026-12-06):
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import logging
 import os
 import sys
+import threading
+import time
+import weakref
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("omlx_tb4_launcher")
+
+
+def _install_eviction_and_stats_hooks(dsv41_moe: Any) -> dict[str, Any]:
+    """
+    Non-destructive in-memory hook on `dsv41_moe._ExpertSlots`:
+      1. Tracks aggregate `(hits, misses, fetched_bytes)` across all 40 expert banks
+         and logs periodic + atexit `hit_rate=<pct>%` telemetry for `run_dsv41_bench.py`.
+      2. When `OMLX_TB4_EVICTION=slru`, replaces `_ExpertSlots`'s decayed-LFU eviction
+         (`_score`, `_hotness`, `_victim`, `_resize`) with Segmented LRU (`SLRU`:
+         default 20% probation + 80% protected, configurable via
+         `OMLX_TB4_SLRU_PROTECTED_FRAC`) while keeping `slot_of`, `free`, `hits`,
+         `misses`, and `fetched_bytes` 100% intact.
+    """
+    policy = os.environ.get("OMLX_TB4_EVICTION", "lfu").strip().lower() or "lfu"
+    prot_frac = float(os.environ.get("OMLX_TB4_SLRU_PROTECTED_FRAC", "0.80"))
+    prot_frac = max(0.0, min(0.95, prot_frac))
+    log_interval_s = float(os.environ.get("OMLX_TB4_STATS_INTERVAL_S", "15.0"))
+
+    slots_cls = dsv41_moe._ExpertSlots
+    if getattr(slots_cls, "_omlx_tb4_eviction_hooked", False):
+        return {"policy": policy, "protected_frac": prot_frac, "already_hooked": True}
+
+    orig_init = slots_cls.__init__
+    orig_ensure_ids = slots_cls.ensure_ids
+    orig_resize = slots_cls._resize
+
+    banks: weakref.WeakSet[Any] = weakref.WeakSet()
+    stats_lock = threading.Lock()
+    stats_state = {"calls": 0, "last_log": time.monotonic(), "last_total": 0}
+
+    def _emit_slot_stats(force: bool = False) -> None:
+        live = [b for b in list(banks) if b is not None]
+        if not live:
+            return
+        total_hits = sum(int(getattr(b, "hits", 0)) for b in live)
+        total_misses = sum(int(getattr(b, "misses", 0)) for b in live)
+        total = total_hits + total_misses
+        if total == 0 or (not force and total == stats_state["last_total"]):
+            return
+        fetched_bytes = sum(int(getattr(b, "fetched_bytes", 0)) for b in live)
+        hit_pct = 100.0 * total_hits / total
+        stats_state["last_total"] = total
+        stats_state["last_log"] = time.monotonic()
+        logger.info(
+            "[omlx_tb4_launcher] expert_slots policy=%s banks=%d hits=%d misses=%d hit_rate=%.2f%% fetched_gib=%.3f",
+            policy,
+            len(live),
+            total_hits,
+            total_misses,
+            hit_pct,
+            fetched_bytes / (1024**3),
+        )
+
+    atexit.register(_emit_slot_stats, True)
+
+    def _prot_cap(capacity: int) -> int:
+        if capacity <= 1:
+            return 0
+        return max(1, min(capacity - 1, int(round(capacity * prot_frac))))
+
+    def patched_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        self._slru_prob: dict[int, None] = {}
+        self._slru_prot: dict[int, None] = {}
+        with stats_lock:
+            banks.add(self)
+
+    def patched_ensure_ids(self, ids):
+        res = orig_ensure_ids(self, ids)
+        stats_state["calls"] += 1
+        if (stats_state["calls"] & 255) == 0:
+            now = time.monotonic()
+            if now - stats_state["last_log"] >= log_interval_s:
+                with stats_lock:
+                    if time.monotonic() - stats_state["last_log"] >= log_interval_s:
+                        _emit_slot_stats(force=False)
+        return res
+
+    slots_cls.__init__ = patched_init
+    slots_cls.ensure_ids = patched_ensure_ids
+
+    if policy == "slru":
+        def slru_score(self, needed):
+            self._clock += 1
+            slot_of = self.slot_of
+            prob = self._slru_prob
+            prot = self._slru_prot
+            pcap = _prot_cap(self.capacity)
+            for expert in needed:
+                if expert in slot_of:
+                    # Resident hit: refresh MRU in protected, or promote probation -> protected
+                    if expert in prot:
+                        prot[expert] = prot.pop(expert)
+                    else:
+                        prob.pop(expert, None)
+                        if pcap > 0:
+                            prot[expert] = None
+                            while len(prot) > pcap:
+                                demoted = next(iter(prot))
+                                prot.pop(demoted)
+                                if demoted in slot_of:
+                                    prob[demoted] = None
+                        else:
+                            prob[expert] = None
+                else:
+                    # Cold miss about to be installed: enter MRU of probation (scan-resistant)
+                    prot.pop(expert, None)
+                    prob.pop(expert, None)
+                    prob[expert] = None
+
+        def slru_hotness(self, expert, decay):
+            # Used by _resize / release_slots: higher score is hotter (protected > probation).
+            prot = self._slru_prot
+            if expert in prot:
+                # Preserve exact LRU -> MRU order within protected
+                for idx, e in enumerate(prot):
+                    if e == expert:
+                        return 2.0 + (idx + 1) / (len(prot) + 1.0)
+            prob = self._slru_prob
+            if expert in prob:
+                for idx, e in enumerate(prob):
+                    if e == expert:
+                        return 1.0 + (idx + 1) / (len(prob) + 1.0)
+            return 0.0
+
+        def slru_victim(self, protected):
+            # 1. Evict LRU from probation first (scan-resistant)
+            slot_of = self.slot_of
+            prob = self._slru_prob
+            stale_prob = []
+            victim = None
+            for expert in prob:
+                if expert not in slot_of:
+                    if expert not in protected:
+                        stale_prob.append(expert)
+                    continue
+                if expert in protected:
+                    continue
+                victim = expert
+                break
+            for s in stale_prob:
+                prob.pop(s, None)
+            if victim is not None:
+                prob.pop(victim, None)
+                return victim
+
+            # 2. Fallback: evict LRU from protected segment
+            prot = self._slru_prot
+            stale_prot = []
+            for expert in prot:
+                if expert not in slot_of:
+                    if expert not in protected:
+                        stale_prot.append(expert)
+                    continue
+                if expert in protected:
+                    continue
+                victim = expert
+                break
+            for s in stale_prot:
+                prot.pop(s, None)
+            if victim is not None:
+                prot.pop(victim, None)
+                return victim
+
+            # 3. Defensive fallback: LRU order of slot_of
+            for expert in slot_of:
+                if expert not in protected:
+                    return expert
+            return None
+
+        def slru_resize(self, capacity):
+            orig_resize(self, capacity)
+            slot_of = self.slot_of
+            self._slru_prob = {e: None for e in self._slru_prob if e in slot_of}
+            self._slru_prot = {e: None for e in self._slru_prot if e in slot_of}
+            pcap = _prot_cap(self.capacity)
+            while len(self._slru_prot) > pcap:
+                demoted = next(iter(self._slru_prot))
+                self._slru_prot.pop(demoted)
+                self._slru_prob[demoted] = None
+
+        slots_cls._score = slru_score
+        slots_cls._hotness = slru_hotness
+        slots_cls._victim = slru_victim
+        slots_cls._resize = slru_resize
+        logger.info(
+            "[omlx_tb4_launcher] Installed SLRU eviction hook on _ExpertSlots (protected=%.0f%%, probation=%.0f%%)",
+            prot_frac * 100.0,
+            (1.0 - prot_frac) * 100.0,
+        )
+    else:
+        logger.info(
+            "[omlx_tb4_launcher] Keeping stock oMLX decayed-LFU eviction on _ExpertSlots (with slot hit-rate telemetry)",
+        )
+
+    slots_cls._omlx_tb4_eviction_hooked = True
+    return {"policy": policy, "protected_frac": prot_frac}
 
 
 def _load_remote_headers(model_dir: Path, client: Any) -> dict[str, tuple[dict[str, Any], int, int]]:
@@ -158,6 +359,7 @@ def install_tb4_hooks(
         return orig_plan_cls(path, raw, mapping, config, fraction, mtp_resident=mtp_resident)
 
     dsv41_moe.ExpertOffloadPlan = plan_factory
+    eviction_info = _install_eviction_and_stats_hooks(dsv41_moe)
 
     # 4. Model discovery hooks (allow 0-shard remote stub dirs + accurate 1.05x size estimate)
     orig_missing_shards = model_discovery._missing_weight_shards
@@ -212,6 +414,7 @@ def install_tb4_hooks(
         "target_root": str(target_root),
         "tb4_addr": tb4_addr,
         "remote_shards": len(remote_headers),
+        "eviction": eviction_info,
     }
 
 

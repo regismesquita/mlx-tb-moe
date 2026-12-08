@@ -11,8 +11,10 @@ projects and model architectures:
     benchmarks (native fused Metal mxfp4/mxfp8 kernels, `_ExpertSlots` MoE offload,
     `DSpark` 3-layer MTP speculative decoding, and persistent paged SSD KV cache).
   * Inspired the `scripts/launch_omlx_tb4.py` hook seams (`TensorFile`,
-    `ExpertOffloadPlan`, `residency`, `model_discovery`) and served as a reference
-    for DeepSeek-V4.1 checkpoint layout and quantization specifications.
+    `ExpertOffloadPlan`, `residency`, `model_discovery`) and served as the
+    architectural reference for `docs/DSV41_MODEL_SPEC.md` and our standalone
+    pure-MLX implementation under `python/mlx_tb_moe/models/deepseek_v41/`
+    (which carries Apache-2.0 SPDX headers and explicit module-level credits).
 
 - DeepSeek-V4.1-Flash (https://huggingface.co/deepseek-ai and
   https://huggingface.co/mlx-community/DeepSeek-V4.1-Flash-1017-oQ4e-mtp)
