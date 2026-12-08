@@ -66,13 +66,13 @@ All arms ran full 40-layer autoregressive generation (`128` prompt tokens, `64` 
 ## 3. Live `DeepSeek-V4.1-Flash-1017-oQ4e-mtp` (`748B` 4-Bit MLX, `432.04 GB`) on 64 GiB M1 Max
 
 Tested across three progressive storage/streaming tiers using `bench/run_dsv41_bench.py` (Cold Turn 1 + 4 Warm Decode Turns + `512`/`2048`/`4096`-token Prefill Needle Sweep + 5 Tool-Calling & Strict-JSON Probes):
-- **Mode A (2-Tier Pure TB4):** `0` bytes of `.safetensors` on M1 Max SSD (`6.5 MB` metadata only); `19/384` RAM slots (`0.05`); all dense, routed-expert, and Engram reads over TB4.
-- **Mode B (3-Tier Bounded `100 GiB` NVMe Cache + TB4):** `0` `.safetensors` shards copied manually; `26/384` RAM slots (`0.068`); bounded `100 GiB` async Rust `NvmeSlabCache` on M1 Max caching hot routed-expert slabs; Engram 100% remote on M4.
-- **Mode C (`80` Local `6 GB/s` NVMe Shards + `2` Remote TB4 Engram Shards + `32 GB` SSD KV Cache):** Shards `00003..00082` (`287.92 GiB`) copied via `tbxfer` in `219.1s`; `OMLX_TB4_LOCAL_FIRST=1` uses native direct NVMe DMA for experts while keeping `122.88 GB` Engram (`00001..00002`) permanently remote over TB4 (`82 GiB` still free on M1 Max SSD).
+- **Mode A (Pure TB4 — Zero Local Weights):** `0` bytes of `.safetensors` on M1 Max SSD (`6.5 MB` metadata only); `19/384` RAM slots (`0.05`); dense load, routed experts, and all `122.88 GB` Engram tables stream over TB4.
+- **Mode B (TB4 + `100 GiB` Local Expert Cache):** `0` static `.safetensors` shards copied to M1 Max; `26/384` RAM slots (`0.068`); bounded `100 GiB` async Rust `NvmeSlabCache` on M1 Max caches hot routed-expert slabs on demand while cold experts and all `122.88 GB` Engram stay on M4.
+- **Mode C (Local NVMe Experts + Remote TB4 Engram):** All `80` dense + routed-expert shards (`00003..00082`, `287.92 GiB`) live on M1 Max's `6 GB/s` internal NVMe (`OMLX_TB4_LOCAL_FIRST=1` uses native direct NVMe DMA), while **100% of the Engram tables (`2` shards `00001..00002`, `122.88 GB`) remain permanently remote on M4 over TB4** (`82 GiB` still free on M1 Max SSD, plus `32 GB` persistent SSD KV cache).
 
 ### 3.1 Mode A vs Mode B vs Mode C Summary
 
-| Metric (`748B` 4-Bit MLX on 64 GiB M1 Max) | Mode A: Pure TB4 (`19/384` RAM) | Mode B: `100 GiB` NVMe Cache (`26/384` RAM) | **Mode C: `80` Local NVMe + `2` TB4 Engram (`26/384` RAM)** | Mode C vs A |
+| Metric (`748B` 4-Bit MLX on 64 GiB M1 Max) | Mode A: Pure TB4 (`0 GB` local weights) | Mode B: TB4 + `100 GiB` Local Expert Cache | **Mode C: Local NVMe Experts + Remote TB4 Engram** | Mode C vs A |
 |---|---:|---:|---:|---:|
 | **Cold Load (`20.37 GB` dense + `DSpark`)** | `58.87 s` | `53.44 s` | **`19.03 s`** (`13.92 s` hot reload) | **`3.09×` faster** |
 | **Cold Decode (`Turn 1`, `64` tok) / TPOT** | `0.38 tok/s` (`2,632 ms`) | `1.18 tok/s` (`847 ms`) | **`2.45 tok/s` (`408 ms`)** | **`6.45×`** |

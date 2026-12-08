@@ -16,9 +16,9 @@ This repo is the story and working Rust + Python/MLX code from trying to answer 
 | **`Qwen4-35B-A3B` (`40L × 256E`, `12.5%` RAM) — Naive Unpaged TB4** | `3.47` | `288 ms` | `3.1` | `41.5 s` | `0.0%` hit, `0` token mismatches |
 | **`Qwen4-35B-A3B` (`12.5%` RAM) — Rust `cdylib` SLRU Paged (TB4)** | **`8.31`** (`2.4×`) | **`120 ms`** | **`13.6`** | **`9.43 s`** | **`79.8%`** RAM hit, `+59.5%` over Python LRU, `0` mismatches |
 | **`Qwen4-35B-A3B` (`12.5%` RAM) — Rust 3-Tier (RAM → NVMe → TB4)** | **`14.43`** (`4.16×`) | **`69 ms`** | **`19.1`** | **`6.36 s`** | `100%` warm NVMe hit (`0.00 GB/s` warm TB4), `0` mismatches |
-| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode A (Pure TB4, `6.5 MB` local)** | `0.34 – 0.47` | `2,128 – 2,941 ms` | `5.2 – 16.8` | `141 – 160 s` | **`0` `.safetensors` on laptop**, `2.69 TB` streamed, `0` swap |
-| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode B (`100 GiB` NVMe Cache + TB4)** | `1.10 – 1.67` | `599 – 909 ms` | `6.8 – 19.7` | `108 – 136 s` | **`3.88×`** faster, **`-60.7%`** TB4 traffic (`1.64 TB` absorbed) |
-| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode C (`80` Local NVMe + `2` TB4 Engram)** | **`2.14 – 3.06`** | **`327 – 467 ms`** | **`34.0 – 83.2`** | **`21.7 – 32.1 s`** | **`6.51×`** faster, **`-99.998%`** TB4 (`43.4 MiB` Engram only!), `82.6%` MTP |
+| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode A (Pure TB4, `0 GB` local weights)** | `0.34 – 0.47` | `2,128 – 2,941 ms` | `5.2 – 16.8` | `141 – 160 s` | Only `6.5 MB` metadata on laptop; `2.69 TB` streamed over TB4, `0` swap |
+| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode B (TB4 + `100 GiB` Local Expert Cache)** | `1.10 – 1.67` | `599 – 909 ms` | `6.8 – 19.7` | `108 – 136 s` | **`3.88×`** faster; **`-60.7%`** TB4 traffic (`1.64 TB` absorbed by NVMe cache) |
+| **`DeepSeek-V4.1-Flash` (`748B` 4-Bit) — Mode C (Local Experts + Remote TB4 Engram)** | **`2.14 – 3.06`** | **`327 – 467 ms`** | **`34.0 – 83.2`** | **`21.7 – 32.1 s`** | **`6.51×`** faster; all `288 GiB` experts local, **all `123 GB` Engram remote over TB4** (`43.4 MiB` traffic!) |
 | **WebChat Multi-Turn Search (`18.8K` ctx, `DSv4.1 ↔ Qwen4` Swap)** | **`2.14 – 2.90`** | **`345 – 467 ms`** | — | `31 – 63 s` | **`24.5 s`** full 64 GiB swap, **`99.53%–99.99%`** SSD KV restore in **`6–17 ms`** |
 
 ---
@@ -95,9 +95,13 @@ Before touching the `432 GB` giant, we stress-tested our SGLang-style Paged Expe
 ---
 
 ### Act IV — Scaling to 748B 4-Bit (`DeepSeek-V4.1-Flash` — Modes A, B & C)
-Because all `49` dense-bearing shards of `DeepSeek-V4.1-Flash-1017-oQ4e-mtp` are mixed dense+expert shards, `oMLX 0.8.5` loads the `20.37 GB` dense backbone through `TensorFile.read(key, rows=None)`. By hooking `oMLX` non-destructively in memory (`scripts/launch_omlx_tb4.py`), we booted the **748B 4-bit model on Attempt #1 with only `6.5 MB` of metadata on the M1 Max SSD** — and then systematically uncovered the true bottleneck across three modes:
+Because all `49` dense-bearing shards of `DeepSeek-V4.1-Flash-1017-oQ4e-mtp` are mixed dense+expert shards, `oMLX 0.8.5` loads the `20.37 GB` dense backbone through `TensorFile.read(key, rows=None)`. By hooking `oMLX` non-destructively in memory (`scripts/launch_omlx_tb4.py`), we booted the **748B 4-bit model on Attempt #1 with only `6.5 MB` of metadata on the M1 Max SSD** — and then benchmarked three progressively more local storage layouts:
 
-| Metric (`DeepSeek-V4.1-Flash-1017-oQ4e-mtp`, `748B` 4-Bit) | Mode A: Pure TB4 (`0B` shards local, `19/384` RAM) | Mode B: `100 GiB` Async NVMe Cache (`26/384` RAM) | **Mode C: `80` Local NVMe Shards + `2` TB4 Engram (`26/384` RAM)** | Gain (C vs A) |
+- **Mode A (Pure TB4 — Zero Local Weights):** `0 GB` of `.safetensors` on the laptop (`6.5 MB` metadata only); dense load, all cold experts, and all `122.88 GB` Engram tables stream over TB4 (`19/384` experts/layer hot in RAM).
+- **Mode B (TB4 + `100 GiB` Local NVMe Expert Cache):** Still `0` static model shards copied to the laptop; our Rust client caches hot routed experts on demand up to a hard `100 GiB` cap on local NVMe, while cold experts and all `122.88 GB` Engram stay on M4 (`26/384` experts/layer in RAM).
+- **Mode C (Local NVMe Experts + Remote TB4 Engram):** All `80` dense + routed-expert shards (`288.0 GiB`) live on the laptop's `6 GB/s` internal NVMe, while **100% of the Engram tables (`2` shards, `122.88 GB`) stay permanently remote on M4 over TB4** (`26/384` experts/layer in RAM + `32 GB` persistent SSD KV cache).
+
+| Metric (`DeepSeek-V4.1-Flash-1017-oQ4e-mtp`, `748B` 4-Bit) | Mode A: Pure TB4 (`0 GB` local weights) | Mode B: TB4 + `100 GiB` Local Expert Cache | **Mode C: Local NVMe Experts + Remote TB4 Engram** | Gain (C vs A) |
 |---|---:|---:|---:|---:|
 | **Cold Load (`20.37 GB` dense + `DSpark`)** | `58.87 s` | `53.44 s` | **`19.03 s`** (`13.92 s` hot reload) | **`3.09×` faster** |
 | **Cold Decode (`Turn 1`, `64` tok) / TPOT** | `0.38 tok/s` (`2,632 ms`) | `1.18 tok/s` (`847 ms`) | **`2.45 tok/s` (`408 ms`)** | **`6.45×`** |
