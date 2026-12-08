@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>DeepSeek WebChat</title>
+<style>
+:root {
+    color-scheme: dark;
+    --canvas: #0b0f17; --surface: #121826; --raised: #171f30; --line: #273146;
+    --text: #edf1fa; --muted: #a0acc2; --subtle: #8491aa; --accent: #a5a9ff;
+    --green: #67dfbb; --warning: #f9b9ac; --radius: 12px;
+    font: 15px/1.55 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--text); }
+[hidden] { display: none !important; }
+button, input, textarea { font: inherit; }
+button { color: inherit; cursor: pointer; }
+button:disabled, input:disabled { opacity: .46; cursor: default; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px;
+}
+a { color: var(--accent); overflow-wrap: anywhere; }
+button {
+    border: 1px solid var(--line); background: var(--surface); border-radius: 9px;
+    padding: .5rem .75rem; transition: background .15s, border-color .15s;
+}
+button:hover:not(:disabled) { background: var(--raised); border-color: #465371; }
+.app { display: grid; grid-template-columns: 284px minmax(0, 1fr); height: 100dvh; }
+.sidebar {
+    background: #101520; border-right: 1px solid #222b3d; display: flex; flex-direction: column;
+    padding: 21px 17px 17px; min-height: 0; gap: 18px;
+}
+.brand { display: flex; align-items: center; gap: 11px; padding: 2px 3px; }
+.brand-mark {
+    width: 36px; height: 36px; display: grid; place-items: center; flex: none;
+    color: #d7d8ff; background: #282952; border: 1px solid #414477; border-radius: 10px;
+}
+.brand-mark::before { content: "✦"; font-size: 20px; }
+.brand strong { display: block; font-size: .99rem; font-weight: 680; letter-spacing: -.025em; }
+.brand small { display: block; color: var(--muted); font-size: .75rem; }
+.new-chat {
+    display: flex; gap: 9px; align-items: center; justify-content: center;
+    color: #dfe1ff; background: #232649; border-color: #3a416e; font-weight: 620;
+}
+.new-chat span { font-size: 1.2rem; line-height: 1; }
+.history { min-height: 80px; flex: 1; display: flex; flex-direction: column; }
+.section-label { font-size: .74rem; font-weight: 660; color: var(--muted); margin: 0 0 6px 4px; }
+.history-list { overflow: auto; min-height: 0; }
+.history-row { display: flex; align-items: center; border: 1px solid transparent; border-radius: 8px; }
+.history-row:hover { background: #161e2d; }
+.history-row.active { border-color: #323c57; background: #1b2436; }
+.chat-link {
+    flex: 1; min-width: 0; text-align: left; background: transparent; border: 0;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .86rem;
+}
+.history-row button:hover:not(:disabled) { background: #263047; }
+.delete-chat { background: transparent; border: 0; color: var(--muted); font-size: 1.15rem; line-height: 1; padding: .42rem .57rem; }
+.empty-history { color: var(--subtle); font-size: .82rem; padding: 3px 4px; }
+.settings { display: grid; gap: 11px; padding-top: 15px; border-top: 1px solid var(--line); }
+.status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--muted); font-size: .79rem; }
+.dot { height: 7px; width: 7px; flex: none; border-radius: 50%; background: var(--subtle); }
+.dot.online { background: var(--green); box-shadow: 0 0 9px #67dfbb55; }
+.dot.offline { background: var(--warning); }
+.loaded { flex-basis: 100%; }
+.badge {
+    display: inline-block; max-width: 100%; padding: 1px 7px; border-radius: 5px;
+    border: 1px solid var(--line); color: var(--muted); background: #161e2d;
+    font-size: .74rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle;
+}
+label { display: block; color: var(--muted); font-weight: 550; font-size: .79rem; }
+input {
+    display: block; width: 100%; border: 1px solid var(--line); border-radius: 7px;
+    margin-top: 4px; padding: 7px 8px; background: var(--canvas); color: var(--text); font-size: .78rem;
+}
+.search-setting { border: 1px solid #343d5e; background: #1a2136; border-radius: 10px; padding: 10px; }
+.search-heading { display: flex; align-items: center; justify-content: space-between; gap: 7px; font-size: .83rem; font-weight: 650; }
+.search-caption { display: flex; justify-content: space-between; gap: 3px; align-items: center; margin-top: 4px; color: var(--muted); font-size: .72rem; }
+.switch { min-width: 44px; padding: 1px 7px; font-size: .68rem; background: #121826; color: var(--muted); }
+.switch[aria-pressed=true] { color: #c9ffec; border-color: #39705f; background: #183c36; }
+.main { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.topbar {
+    grid-row: 1;
+    display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 61px;
+    padding: 9px 24px; border-bottom: 1px solid #212a3b; background: #0f141f;
+}
+.menu { display: none; }
+.topbar h1 { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 650; }
+.topbar .badge { max-width: 45%; }
+.phase-shell { grid-row: 2; width: min(100% - 44px, 872px); margin: 12px auto 0; }
+.phase-banner {
+    display: flex; gap: 10px; align-items: center; border: 1px solid #393e69;
+    background: #181e34; color: #e0e1ff; padding: 8px 12px; border-radius: 9px; font-weight: 650; font-size: .85rem;
+}
+.phase-banner .dot { background: var(--accent); box-shadow: 0 0 10px #a5a9ff88; }
+.phase-trail { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 5px 2px 0; color: var(--subtle); font-size: .73rem; }
+.phase-trail span + span::before { content: "›"; margin-right: 10px; }
+.viewport { grid-row: 3; overflow: auto; overscroll-behavior: contain; }
+.messages { width: min(100% - 44px, 872px); margin: 0 auto; display: grid; gap: 24px; padding: 24px 0; }
+.welcome { height: 100%; min-height: 150px; display: grid; align-content: center; justify-items: center; text-align: center; padding: 16px; }
+.welcome .brand-mark { width: 52px; height: 52px; border-radius: 15px; }
+.welcome .brand-mark::before { font-size: 28px; }
+.welcome h2 { font-size: clamp(1.48rem, 3.5vw, 2.2rem); margin: .7rem 0 .1rem; letter-spacing: -.045em; }
+.welcome p { margin: 0; color: var(--muted); }
+.turn { min-width: 0; display: grid; gap: 14px; }
+.user-message {
+    justify-self: end; max-width: min(85%, 670px); background: #232744; border: 1px solid #363e66;
+    border-radius: 13px 13px 3px 13px; padding: 9px 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.assistant {
+    min-width: 0; display: grid; gap: 10px; padding: 15px 16px; border: 1px solid #273147;
+    border-radius: var(--radius); background: var(--surface);
+}
+.answer { min-width: 0; overflow-wrap: anywhere; }
+.answer:empty { display: none; }
+.answer > :first-child { margin-top: 0; }
+.answer > :last-child { margin-bottom: 0; }
+.answer h2, .answer h3, .answer h4, .answer h5, .answer h6 { line-height: 1.3; margin: 1em 0 .36em; }
+.answer p, .answer ul, .answer ol { margin: .7em 0; }
+.answer ul, .answer ol, .sources ul { padding-left: 1.35rem; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+code { padding: .12em .26em; border-radius: 4px; background: #0c111d; }
+.code-block, .table-scroll {
+    overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #0d121c; margin: .65em 0;
+}
+.code-bar { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 7px 4px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .75rem; }
+.code-bar button { padding: 2px 7px; }
+pre { margin: 0; overflow: auto; padding: .8rem; font-size: .83rem; line-height: 1.55; }
+pre code { padding: 0; background: transparent; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 6px 10px; text-align: left; border: 1px solid var(--line); }
+th { background: #1b2334; }
+details { border: 1px solid var(--line); border-radius: 8px; background: #0f1522; min-width: 0; }
+summary { cursor: pointer; color: var(--muted); font-weight: 600; font-size: .82rem; padding: 6px 9px; }
+summary .badge { margin-left: 6px; color: var(--green); }
+.reasoning-text, .brief { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font-size: .83rem; margin: 0; }
+.reasoning-text { max-height: 240px; overflow: auto; padding: 0 10px 9px; }
+.sources { padding: 0 10px 9px; font-size: .84rem; overflow-wrap: anywhere; }
+.sources h3 { margin: 7px 0 3px; font-size: .88rem; font-weight: 620; }
+.sources ul { margin: 4px 0 8px; }
+.sources small { color: var(--muted); }
+.brief { background: #151d2d; padding: 7px 9px; margin-top: 6px; border-radius: 5px; }
+.telemetry { display: flex; flex-wrap: wrap; gap: 5px 13px; border-top: 1px solid var(--line); padding-top: 8px; font-size: .73rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.telemetry .cache { color: var(--green); }
+.stream-note, .notice { color: var(--muted); font-size: .82rem; }
+.stream-note.error, .notice { color: var(--warning); }
+.composer-area { grid-row: 4; padding: 8px 22px 14px; background: var(--canvas); }
+.backdrop { display: none; }
+.composer-shell { width: min(100%, 872px); margin: 0 auto; }
+.composer {
+    display: flex; gap: 8px; align-items: flex-end; background: var(--surface); border: 1px solid #384360;
+    border-radius: 13px; padding: 8px; box-shadow: 0 8px 24px #0004;
+}
+.composer:focus-within { border-color: #777fd4; }
+textarea {
+    display: block; min-width: 0; flex: 1; min-height: 44px; max-height: 160px; resize: none; overflow-y: auto;
+    border: 0; background: transparent; color: var(--text); padding: 8px; outline: none;
+}
+textarea:focus-visible { outline: none; }
+textarea::placeholder { color: var(--subtle); }
+.send { background: #a4a8ff; color: #141831; border-color: #a4a8ff; font-weight: 680; min-width: 66px; }
+.send:hover:not(:disabled) { background: #b9bcff; border-color: #c4c7ff; }
+.stop { color: var(--warning); min-width: 66px; }
+.hint { color: var(--subtle); font-size: .72rem; margin: 5px 4px 0; text-align: right; }
+.notice { margin: 0 0 5px; }
+@media (max-width: 720px) {
+    .app { display: block; }
+    .main { height: 100%; }
+    .sidebar { display: none; position: fixed; inset: 0 auto 0 0; width: min(284px, 90vw); z-index: 3; }
+    .sidebar.open { display: flex; }
+    .backdrop { display: block; position: fixed; inset: 0; z-index: 2; background: #0009; border: 0; border-radius: 0; }
+    .backdrop:hover:not(:disabled) { background: #0009; }
+    .menu { display: inline-block; padding: .3rem .6rem; }
+    .topbar { padding: 8px 12px; gap: 7px; }
+    .phase-shell, .messages { width: calc(100% - 24px); }
+    .phase-trail { max-height: 47px; overflow: auto; }
+    .composer-area { padding: 6px 12px 10px; }
+    .assistant { padding: 10px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Chats and model settings">
+        <div class="brand"><div class="brand-mark" aria-hidden="true"></div><div><strong>DeepSeek WebChat</strong><small>Local oMLX workspace</small></div></div>
+        <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">+</span> New Chat</button>
+        <div class="history">
+            <h2 class="section-label">Conversations</h2>
+            <div class="history-list" id="history"></div>
+        </div>
+        <div class="settings">
+            <div class="status-line"><span class="dot" id="status-dot"></span><span id="status-text">Checking oMLX…</span><div class="loaded"><span class="badge" id="loaded-model" hidden></span></div></div>
+            <label for="main-model">Main Model<input id="main-model" list="models" spellcheck="false" autocomplete="off"></label>
+            <label for="summarizer-model">Summarizer Model<input id="summarizer-model" list="models" spellcheck="false" autocomplete="off" placeholder="Extractive brief"></label>
+            <datalist id="models"></datalist>
+            <div class="search-setting">
+                <div class="search-heading"><span>Web Search</span><button class="switch" id="search-switch" type="button" aria-label="Web search and cheap-model compression" aria-pressed="false">OFF</button></div>
+                <div class="search-caption"><span>Cheap-model compression</span><span class="badge" id="provider">…</span></div>
+            </div>
+        </div>
+    </aside>
+    <button class="backdrop" id="backdrop" type="button" aria-label="Close settings" hidden></button>
+    <main class="main">
+        <header class="topbar"><button class="menu" id="menu" type="button" aria-controls="sidebar" aria-expanded="false">Chats</button><h1 id="chat-title">New chat</h1><span class="badge" id="active-model" hidden></span></header>
+        <section class="phase-shell" id="phase" aria-label="Generation progress" hidden>
+            <div class="phase-banner" role="status"><span class="dot"></span><span id="phase-label"></span><span class="badge" id="reconnect" hidden></span></div>
+            <div class="phase-trail" id="phase-trail"></div>
+        </section>
+        <div class="viewport" id="viewport">
+            <div class="welcome" id="welcome"><div class="brand-mark" aria-hidden="true"></div><h2>DeepSeek WebChat</h2><p>Start a conversation with your local model.</p></div>
+            <div class="messages" id="messages" hidden></div>
+        </div>
+        <div class="composer-area">
+            <div class="composer-shell">
+                <p class="notice" id="notice" role="alert" hidden></p>
+                <form class="composer" id="composer">
+                    <textarea id="draft" rows="1" aria-label="Message" placeholder="Message DeepSeek…" disabled></textarea>
+                    <button class="send" id="send" type="submit" disabled>Send ↑</button>
+                    <button class="stop" id="stop" type="button" hidden>Stop</button>
+                </form>
+                <p class="hint">Enter to send · Shift + Enter for a new line</p>
+            </div>
+        </div>
+    </main>
+</div>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const ui = Object.fromEntries([
+    "sidebar", "backdrop", "menu", "new-chat", "history", "status-dot", "status-text", "loaded-model",
+    "main-model", "summarizer-model", "models", "search-switch", "provider", "chat-title", "active-model",
+    "phase", "phase-label", "phase-trail", "reconnect", "viewport", "welcome", "messages", "notice", "composer", "draft", "send", "stop"
+].map(id => [id, byId(id)]));
+const state = {config: null, chat: null, chats: [], pending: false, job: null};
+const selectedChatKey = "webchat.selectedChat";
+let modelsPending = false;
+const count = n => Number(n || 0).toLocaleString();
+const decimal = n => Number(n || 0).toFixed(2);
+const providers = {tavily: "Tavily", duckduckgo: "DuckDuckGo"};
+
+function node(tag, className = "", text = "") {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text) element.textContent = text;
+    return element;
+}
+
+function safeLink(label, target) {
+    try {
+        const url = new URL(target);
+        if (url.protocol === "https:" || url.protocol === "http:") {
+            const link = node("a", "", label);
+            link.href = url.href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            return link;
+        }
+    } catch {}
+    return document.createTextNode(label);
+}
+
+function inline(parent, text) {
+    const tokens = /(`([^`\n]+)`)|(\[([^\]\n]+)\]\(([^\s()]+(?:\([^()]*\)[^\s()]*)*)\))|(\*\*([^*\n]+)\*\*|__([^_\n]+)__)|(\*([^*\n]+)\*|_([^_\n]+)_)|(https?:\/\/[^\s<>()]+)/g;
+    let previous = 0;
+    for (const match of text.matchAll(tokens)) {
+        parent.append(text.slice(previous, match.index));
+        if (match[1]) parent.append(node("code", "", match[2]));
+        else if (match[3]) parent.append(safeLink(match[4], match[5]));
+        else if (match[6]) parent.append(node("strong", "", match[7] || match[8]));
+        else if (match[9]) parent.append(node("em", "", match[10] || match[11]));
+        else {
+            const target = match[12].replace(/[.,!?;:]+$/, "");
+            parent.append(safeLink(target, target), match[12].slice(target.length));
+        }
+        previous = match.index + match[0].length;
+    }
+    parent.append(text.slice(previous));
+}
+
+function codeBlock(text, language) {
+    const block = node("div", "code-block");
+    const bar = node("div", "code-bar");
+    const copy = node("button", "", "Copy");
+    copy.type = "button";
+    copy.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(text);
+            copy.textContent = "Copied";
+        } catch { copy.textContent = "Copy failed"; }
+        setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+    };
+    bar.append(node("span", "", language || "Code"), copy);
+    const pre = node("pre");
+    pre.append(node("code", "", text));
+    block.append(bar, pre);
+    return block;
+}
+
+const fence = /^\s*(`{3,}|~{3,})\s*([^\s`~]*)\s*$/;
+const heading = /^\s*(#{1,6})\s+(.+)$/;
+const bullet = /^\s*([-*+]|\d+\.)\s+(.+)$/;
+const cells = line => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, "|"));
+function tableStart(lines, index) {
+    return lines[index]?.includes("|") && lines[index + 1]?.includes("|") &&
+        cells(lines[index + 1]).every(cell => /^:?-{3,}:?$/.test(cell));
+}
+
+function markdown(text) {
+    const fragment = document.createDocumentFragment();
+    const lines = text.split(/\r?\n/);
+    let i = 0;
+    while (i < lines.length) {
+        const line = lines[i];
+        if (!line.trim()) { i++; continue; }
+        const delimiter = line.match(fence);
+        const title = line.match(heading);
+        const item = line.match(bullet);
+        if (delimiter) {
+            const end = delimiter[1];
+            const code = [];
+            i++;
+            while (i < lines.length && !(lines[i].trim().startsWith(end) &&
+                [...lines[i].trim()].every(char => char === end[0]))) code.push(lines[i++]);
+            i++;
+            fragment.append(codeBlock(code.join("\n"), delimiter[2]));
+        } else if (title) {
+            const element = node("h" + Math.min(title[1].length + 1, 6));
+            inline(element, title[2]);
+            fragment.append(element);
+            i++;
+        } else if (tableStart(lines, i)) {
+            const container = node("div", "table-scroll");
+            const table = node("table");
+            const header = table.createTHead().insertRow();
+            const headings = cells(line);
+            for (const label of headings) {
+                const th = node("th");
+                th.scope = "col";
+                inline(th, label);
+                header.append(th);
+            }
+            const body = table.createTBody();
+            i += 2;
+            while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+                const row = body.insertRow();
+                const values = cells(lines[i++]);
+                for (let col = 0; col < headings.length; col++) inline(row.insertCell(), values[col] || "");
+            }
+            container.append(table);
+            fragment.append(container);
+        } else if (item) {
+            const ordered = item[1].endsWith(".");
+            const list = node(ordered ? "ol" : "ul");
+            if (ordered) list.start = parseInt(item[1], 10);
+            while (i < lines.length) {
+                const entry = lines[i].match(bullet);
+                if (!entry || entry[1].endsWith(".") !== ordered) break;
+                const li = node("li");
+                inline(li, entry[2]);
+                list.append(li);
+                i++;
+            }
+            fragment.append(list);
+        } else {
+            const paragraph = node("p");
+            inline(paragraph, line.trim());
+            i++;
+            while (i < lines.length && lines[i].trim() && !fence.test(lines[i]) &&
+                !heading.test(lines[i]) && !bullet.test(lines[i]) && !tableStart(lines, i)) {
+                paragraph.append(document.createElement("br"));
+                inline(paragraph, lines[i++].trim());
+            }
+            fragment.append(paragraph);
+        }
+    }
+    return fragment;
+}
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function api(path, options = {}) {
+    const delays = (options.method || "GET") === "GET" ? [300, 800] : [];
+    for (let attempt = 0; ; attempt++) {
+        let response;
+        try {
+            response = await fetch(path, options);
+            const data = await response.json();
+            if (response.ok) return data;
+            throw new Error(data.error || "Request failed.");
+        } catch (error) {
+            const transient = !response || response.ok || response.status >= 500 ||
+                response.status === 408 || response.status === 429;
+            if (!transient || options.signal?.aborted || attempt >= delays.length) throw error;
+            await delay(delays[attempt]);
+        }
+    }
+}
+const post = data => ({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+function notice(text = "") {
+    ui.notice.textContent = text;
+    ui.notice.hidden = !text;
+}
+function sidebar(open) {
+    ui.sidebar.classList.toggle("open", open);
+    ui.backdrop.hidden = !open;
+    ui.menu.setAttribute("aria-expanded", String(open));
+}
+function setControls() {
+    const navigating = state.pending || !state.config;
+    const busy = navigating || !!state.job;
+    ui["new-chat"].disabled = navigating;
+    for (const key of ["main-model", "summarizer-model", "search-switch", "draft"]) ui[key].disabled = busy;
+    ui.send.disabled = busy || !ui.draft.value.trim();
+    ui.send.hidden = !!state.job;
+    ui.stop.hidden = !state.job;
+    ui.stop.disabled = navigating || !!state.job?.stopping;
+    for (const button of ui.history.querySelectorAll("button")) button.disabled = navigating;
+}
+function resizeDraft() {
+    ui.draft.style.height = "auto";
+    ui.draft.style.height = Math.min(ui.draft.scrollHeight, 160) + "px";
+    setControls();
+}
+function updateModel() {
+    const value = ui["main-model"].value;
+    ui["active-model"].textContent = value;
+    ui["active-model"].title = value;
+    ui["active-model"].hidden = !value;
+}
+function setSearch(enabled) {
+    ui["search-switch"].setAttribute("aria-pressed", String(enabled));
+    ui["search-switch"].textContent = enabled ? "ON" : "OFF";
+}
+function settings() {
+    return {main_model: ui["main-model"].value.trim(), summarizer_model: ui["summarizer-model"].value.trim(),
+        web_search: ui["search-switch"].getAttribute("aria-pressed") === "true"};
+}
+function restoreSettings(saved) {
+    const chosen = saved || state.config;
+    ui["main-model"].value = chosen.main_model || "";
+    ui["summarizer-model"].value = chosen.summarizer_model || "";
+    setSearch(chosen.web_search);
+    updateModel();
+}
+function paintHistory() {
+    ui.history.replaceChildren();
+    if (!state.chats.length) ui.history.append(node("div", "empty-history", "No saved conversations"));
+    for (const chat of state.chats) {
+        const row = node("div", "history-row" + (state.chat === chat.id ? " active" : ""));
+        const open = node("button", "chat-link", chat.title);
+        open.type = "button";
+        open.title = chat.title;
+        if (state.chat === chat.id) open.setAttribute("aria-current", "true");
+        open.onclick = () => selectChat(chat.id);
+        const remove = node("button", "delete-chat", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", "Delete " + chat.title);
+        remove.onclick = () => deleteChat(chat);
+        row.append(open, remove);
+        ui.history.append(row);
+    }
+    ui["chat-title"].textContent = state.chats.find(chat => chat.id === state.chat)?.title || "New chat";
+    setControls();
+}
+async function refreshHistory() {
+    state.chats = (await api("/api/chats")).chats;
+    paintHistory();
+}
+async function refreshModels() {
+    if (modelsPending) return;
+    modelsPending = true;
+    const dot = ui["status-dot"];
+    try {
+        const {models} = await api("/api/models");
+        dot.className = "dot online";
+        ui["status-text"].textContent = "oMLX connected";
+        ui["status-text"].title = state.config.omlx_url;
+        const loaded = models.filter(model => model.loaded).map(model => model.id).join(", ");
+        ui["loaded-model"].textContent = loaded || "No model loaded";
+        ui["loaded-model"].title = loaded;
+        ui["loaded-model"].hidden = false;
+        ui.models.replaceChildren(...models.map(model => {
+            const option = node("option");
+            option.value = model.id;
+            return option;
+        }));
+    } catch (error) {
+        dot.className = "dot offline";
+        ui["status-text"].textContent = "oMLX offline";
+        ui["status-text"].title = error.message;
+        ui["loaded-model"].hidden = true;
+    } finally { modelsPending = false; }
+}
+function emptyView() {
+    ui.messages.replaceChildren();
+    ui.messages.hidden = true;
+    ui.welcome.hidden = false;
+    ui.phase.hidden = true;
+}
+function chooseChat(id) {
+    state.job?.controller.abort();
+    clearTimeout(state.job?.view.rendering);
+    state.job = null;
+    state.chat = id;
+    try {
+        if (id) sessionStorage.setItem(selectedChatKey, id);
+        else sessionStorage.removeItem(selectedChatKey);
+    } catch {}
+    emptyView();
+}
+function scrollEnd() {
+    ui.viewport.scrollTop = ui.viewport.scrollHeight;
+}
+function nearEnd() {
+    return ui.viewport.scrollHeight - ui.viewport.scrollTop - ui.viewport.clientHeight < 120;
+}
+
+function addTurn(prompt) {
+    ui.welcome.hidden = true;
+    ui.messages.hidden = false;
+    const turn = node("section", "turn");
+    const promptNode = node("div", "user-message", prompt);
+    const assistant = node("div", "assistant");
+    const reasoning = node("details");
+    reasoning.hidden = true;
+    const reasoningText = node("div", "reasoning-text");
+    const reasoningTitle = node("summary", "", "Reasoning");
+    reasoning.append(reasoningTitle, reasoningText);
+    const answer = node("div", "answer");
+    const sources = node("details");
+    sources.hidden = true;
+    const sourceTitle = node("summary", "", "Search Sources & Compressed Brief");
+    const sourceBody = node("div", "sources");
+    sources.append(sourceTitle, sourceBody);
+    const telemetry = node("div", "telemetry");
+    telemetry.hidden = true;
+    const note = node("div", "stream-note");
+    note.hidden = true;
+    assistant.append(reasoning, sources, answer, telemetry, note);
+    turn.append(promptNode, assistant);
+    ui.messages.append(turn);
+    const view = {promptNode, answer, reasoning, reasoningText, sources, sourceTitle, sourceBody, telemetry, note,
+        text: "", reasoningValue: "", searches: [], briefs: [], reasoningTouched: false, rendering: null};
+    reasoningTitle.onclick = () => { view.reasoningTouched = true; };
+    return view;
+}
+function paintSources(view) {
+    view.sources.hidden = !view.searches.length && !view.briefs.length;
+    view.sourceTitle.replaceChildren(document.createTextNode("Search Sources & Compressed Brief"));
+    if (view.briefs.length) {
+        const raw = view.briefs.reduce((total, item) => total + item.raw_chars, 0);
+        const compressed = view.briefs.reduce((total, item) => total + item.compressed_chars, 0);
+        const ratio = compressed && raw ? " · " + (raw / compressed).toFixed(1) + "×" : "";
+        view.sourceTitle.append(node("span", "badge", count(raw) + " → " + count(compressed) + " chars" + ratio));
+    }
+    view.sourceBody.replaceChildren();
+    for (const search of view.searches) {
+        view.sourceBody.append(node("h3", "", search.query), node("small", "", providers[search.provider] || search.provider));
+        if (!search.results.length) view.sourceBody.append(node("div", "", "No results"));
+        const list = node("ul");
+        for (const source of search.results) {
+            const item = node("li");
+            item.append(safeLink(source.title || source.url, source.url));
+            list.append(item);
+        }
+        if (list.childElementCount) view.sourceBody.append(list);
+    }
+    for (const brief of view.briefs) {
+        const label = brief.used_fallback ? "Extractive brief" : "Compressed brief";
+        view.sourceBody.append(node("h3", "", label + " · " + brief.query), node("div", "brief", brief.brief));
+    }
+}
+function paintTelemetry(view, data) {
+    view.telemetry.hidden = false;
+    view.telemetry.replaceChildren(
+        node("span", "", "TTFT " + decimal(data.ttft_s) + "s"),
+        node("span", "", count(Math.round(data.decode_tok_s)) + " tok/s"),
+        node("span", "cache", "SSD KV Cached: " + count(data.cached_tokens) + "/" + count(data.prompt_tokens) +
+            " tok (" + Number(data.cache_hit_pct).toFixed(1) + "%)"),
+        node("span", "", "Swap: " + decimal(data.swap_total_s) + "s"),
+        node("span", "", "Search: " + count(data.raw_search_chars) + " → " + count(data.compressed_brief_chars) + " chars")
+    );
+    view.telemetry.title = count(data.completion_tokens) + " completion tokens";
+}
+function paintAnswer(view) {
+    const follow = nearEnd();
+    view.answer.replaceChildren(markdown(view.text));
+    view.reasoningText.textContent = view.reasoningValue;
+    if (follow) scrollEnd();
+}
+function renderSoon(view) {
+    if (view.rendering !== null) return;
+    view.rendering = setTimeout(() => {
+        view.rendering = null;
+        paintAnswer(view);
+    }, 40);
+}
+function finishRender(view) {
+    clearTimeout(view.rendering);
+    view.rendering = null;
+    paintAnswer(view);
+    if (!view.reasoningTouched) view.reasoning.open = false;
+}
+
+async function selectChat(id) {
+    if (state.pending) return;
+    state.pending = true;
+    setControls();
+    notice();
+    try {
+        const chat = await api("/api/chats/" + encodeURIComponent(id));
+        chooseChat(chat.id);
+        restoreSettings(chat.turns.at(-1)?.settings);
+        for (const turn of chat.turns) {
+            const view = addTurn(turn.user_content);
+            view.text = turn.assistant_content;
+            view.reasoningValue = turn.reasoning;
+            view.reasoning.hidden = !turn.reasoning;
+            view.searches = turn.search_results;
+            view.briefs = turn.compressed_briefs;
+            view.answer.replaceChildren(markdown(view.text));
+            view.reasoningText.textContent = view.reasoningValue;
+            paintSources(view);
+            paintTelemetry(view, turn.telemetry);
+        }
+        if (chat.active_job_id) attachToJob(chat.active_job_id, chat.id, 0);
+        paintHistory();
+        scrollEnd();
+        sidebar(false);
+    } catch (error) { notice(error.message); }
+    finally { state.pending = false; setControls(); }
+}
+async function createChat() {
+    const chat = await api("/api/chats", post({}));
+    state.chats = [chat, ...state.chats];
+    chooseChat(chat.id);
+    paintHistory();
+    sidebar(false);
+}
+async function deleteChat(chat) {
+    if (!confirm("Delete “" + chat.title + "”?")) return;
+    state.pending = true;
+    setControls();
+    notice();
+    try {
+        await api("/api/chats/" + encodeURIComponent(chat.id), {method: "DELETE"});
+        if (state.chat === chat.id) chooseChat(null);
+        await refreshHistory();
+    } catch (error) { notice(error.message); }
+    finally { state.pending = false; setControls(); }
+}
+
+function showPhase(name, chosen) {
+    const main = chosen.main_model === "DeepSeek-V4.1-Flash-1017-oQ4e-mtp" ? "DSv4.1" : chosen.main_model;
+    const summary = chosen.summarizer_model === "Qwen4-35B-A3B-oQ4e-mtp" ? "Qwen4" : chosen.summarizer_model;
+    const labels = {
+        queued: "Waiting for oMLX", loading_main: "Loading " + main, prefilling: "Prefilling",
+        searching: "Searching Web", unloading_main: "Unloading " + main,
+        loading_summarizer: "Loading " + summary, compressing: "Compressing search results",
+        unloading_summarizer: "Unloading " + summary, reloading_main: "Reloading " + main + " (SSD KV Cache)",
+        answering: "Answering"
+    };
+    const label = labels[name] || name;
+    ui.phase.hidden = false;
+    ui["phase-label"].textContent = label;
+    if (ui["phase-trail"].lastElementChild?.textContent !== label) ui["phase-trail"].append(node("span", "", label));
+    refreshModels();
+}
+function streamEvent(view, event, data, chosen) {
+    if (event === "phase") {
+        if (data.phase !== "prefilling" || ui["phase-label"].textContent !== "Answering") showPhase(data.phase, chosen);
+    } else if (event === "reasoning") {
+        view.reasoningValue += data.text;
+        if (view.reasoning.hidden) {
+            view.reasoning.hidden = false;
+            view.reasoning.open = true;
+        }
+        renderSoon(view);
+    } else if (event === "content") {
+        view.text += data.text;
+        if (!view.reasoningTouched) view.reasoning.open = false;
+        renderSoon(view);
+    } else if (event === "search_results") {
+        view.searches.push(data);
+        paintSources(view);
+    } else if (event === "compressed_brief") {
+        view.briefs.push(data);
+        ui["phase-label"].textContent = "Compressing " + count(data.raw_chars) + " → " + count(data.compressed_chars) + " chars";
+        if (ui["phase-trail"].lastElementChild) ui["phase-trail"].lastElementChild.textContent = ui["phase-label"].textContent;
+        paintSources(view);
+    } else if (event === "done") paintTelemetry(view, data.telemetry);
+}
+async function readStream(response, callback) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) throw new Error("The connection ended before generation finished.");
+            buffer += decoder.decode(value, {stream: true});
+            let boundary;
+            while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+                const lines = buffer.slice(0, boundary.index).split(/\r?\n/);
+                buffer = buffer.slice(boundary.index + boundary[0].length);
+                const event = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+                const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+                if (!event || !data) continue;
+                const seq = Number(lines.find(line => line.startsWith("id:"))?.slice(3));
+                if (!Number.isSafeInteger(seq) || seq < 1) throw new Error("Invalid generation event sequence.");
+                const payload = JSON.parse(data);
+                callback(seq, event, payload);
+                if (event === "done" || event === "cancelled" || event === "error") return {event, payload};
+            }
+        }
+    } finally { await reader.cancel().catch(() => {}); }
+}
+
+function finishJob(job, message = "", failed = false) {
+    if (state.job !== job) return;
+    if (message) {
+        job.view.note.textContent = message;
+        job.view.note.classList.toggle("error", failed);
+        job.view.note.hidden = false;
+    }
+    finishRender(job.view);
+    ui.phase.hidden = true;
+    state.job = null;
+    resizeDraft();
+    if (!state.pending) ui.draft.focus();
+    refreshHistory().catch(error => notice(error.message));
+    refreshModels();
+}
+
+async function attachToJob(jobId, chatId, afterSeq, message = "") {
+    const controller = new AbortController();
+    const job = state.job?.id === jobId ? state.job : {
+        id: jobId, chatId, view: addTurn(message), chosen: settings(),
+    };
+    Object.assign(job, {controller, lastSeq: afterSeq});
+    state.job = job;
+    job.view.promptNode.hidden = !job.view.promptNode.textContent;
+    if (!afterSeq) {
+        ui["phase-label"].textContent = "Waiting for oMLX";
+        ui["phase-trail"].replaceChildren();
+    }
+    ui.reconnect.hidden = true;
+    ui.phase.hidden = false;
+    setControls();
+    const url = "/api/chat/jobs/" + encodeURIComponent(jobId) + "/events?after=";
+    const backoff = [500, 1000, 2000, 3000];
+    for (let attempt = 0; !controller.signal.aborted; attempt++) {
+        try {
+            const response = await fetch(url + job.lastSeq, {signal: controller.signal});
+            if (controller.signal.aborted) return;
+            if (response.status === 404) {
+                finishJob(job, "Generation is no longer available.", true);
+                return;
+            }
+            if (!response.ok) throw new Error("Could not connect to generation.");
+            ui.reconnect.hidden = true;
+            const {event, payload} = await readStream(response, (seq, event, data) => {
+                if (controller.signal.aborted || state.job !== job || seq <= job.lastSeq) return;
+                if (event === "start") {
+                    job.view.promptNode.textContent = data.message;
+                    job.view.promptNode.hidden = false;
+                    job.chosen = data.settings;
+                    restoreSettings(job.chosen);
+                } else streamEvent(job.view, event, data, job.chosen);
+                job.lastSeq = seq;
+            });
+            if (controller.signal.aborted) return;
+            if (event === "cancelled") finishJob(job, "Generation stopped.");
+            else if (event === "error") finishJob(job, payload.message || "Generation failed.", true);
+            else finishJob(job);
+            return;
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            if (attempt === 20) {
+                finishJob(job, "Could not reconnect to generation. Reopen this chat to check its progress.", true);
+                return;
+            }
+            ui.reconnect.textContent = "Reconnecting (attempt " + (attempt + 1) + ")…";
+            ui.reconnect.hidden = false;
+            await delay(backoff[Math.min(attempt, backoff.length - 1)]);
+        }
+    }
+}
+
+async function send() {
+    if (ui.send.disabled) return;
+    const message = ui.draft.value;
+    const chosen = settings();
+    if (!chosen.main_model) { notice("Select a main model."); return; }
+    notice();
+    state.pending = true;
+    setControls();
+    try {
+        const request = {message, ...chosen};
+        if (state.chat) request.chat_id = state.chat;
+        const {job_id, chat_id} = await api("/api/chat/start", post(request));
+        if (chat_id !== state.chat) {
+            chooseChat(chat_id);
+            state.chats.unshift({id: chat_id, title: "New chat", active_job_id: job_id});
+            paintHistory();
+            sidebar(false);
+        }
+        ui.draft.value = "";
+        attachToJob(job_id, chat_id, 0, message);
+        scrollEnd();
+    } catch (error) { notice(error.message); }
+    finally {
+        state.pending = false;
+        resizeDraft();
+        if (!state.job) ui.draft.focus();
+    }
+}
+
+async function stop() {
+    const job = state.job;
+    if (!job || job.stopping) return;
+    job.stopping = true;
+    job.controller.abort();
+    setControls();
+    try {
+        await api("/api/chat/jobs/" + encodeURIComponent(job.id) + "/cancel", {method: "POST"});
+        finishJob(job, "Generation stopped.");
+    } catch (error) {
+        if (state.job !== job) return;
+        notice(error.message);
+        job.stopping = false;
+        attachToJob(job.id, job.chatId, job.lastSeq);
+    }
+}
+
+ui.menu.onclick = () => sidebar(!ui.sidebar.classList.contains("open"));
+ui.backdrop.onclick = () => sidebar(false);
+document.addEventListener("keydown", event => { if (event.key === "Escape") sidebar(false); });
+ui["new-chat"].onclick = async () => {
+    state.pending = true;
+    setControls();
+    notice();
+    try { await createChat(); ui.draft.value = ""; }
+    catch (error) { notice(error.message); }
+    finally { state.pending = false; resizeDraft(); ui.draft.focus(); }
+};
+ui["main-model"].oninput = updateModel;
+ui["search-switch"].onclick = () => setSearch(!settings().web_search);
+ui.draft.oninput = resizeDraft;
+ui.draft.onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!event.repeat) send();
+    }
+};
+ui.composer.onsubmit = event => { event.preventDefault(); send(); };
+ui.stop.onclick = stop;
+
+async function start() {
+    try {
+        state.config = await api("/api/config");
+        ui.provider.textContent = providers[state.config.search_provider] || state.config.search_provider;
+        restoreSettings();
+        await refreshHistory();
+        let selected;
+        try { selected = sessionStorage.getItem(selectedChatKey); } catch {}
+        const chat = state.chats.find(chat => chat.id === selected) ||
+            state.chats.find(chat => chat.active_job_id);
+        if (chat) await selectChat(chat.id);
+        refreshModels();
+        setInterval(refreshModels, 12000);
+    } catch (error) { notice(error.message); }
+    finally { setControls(); }
+}
+setControls();
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[package]
+name = "tbxfer"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-overhead parallel raw TCP file/directory transfer over Thunderbolt 4 (IPv6 link-local + IPv4)"
+
+[dependencies]
+blake3 = "1.5"
+libc = "0.2"
+socket2 = { version = "0.5", features = ["all"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

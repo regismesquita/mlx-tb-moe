@@ -1,0 +1,34 @@
+# Rust build artifacts
+target/
+**/*.rs.bk
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Local runtime state, databases, logs, secrets
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.log
+*.err
+.env
+.env.*
+
+# Model weights & local benchmark dumps
+*.safetensors
+*.gguf
+*.bin
+*.npz
+bench/results/
+
+# OS & editor junk
+.DS_Store
+.vscode/
+.idea/
