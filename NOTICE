@@ -1,0 +1,27 @@
+mlx-tb-moe
+Copyright (c) 2026 mlx-tb-moe contributors
+
+This repository is an experimental research project licensed under the MIT License
+(see LICENSE). It builds upon and draws inspiration from the following open-source
+projects and model architectures:
+
+- oMLX (https://github.com/jundot/omlx), Copyright omlx contributors, licensed
+  under the Apache License, Version 2.0.
+  * Used as the unmodified inference runtime for the DeepSeek-V4.1-Flash Mode A/B/C
+    benchmarks (native fused Metal mxfp4/mxfp8 kernels, `_ExpertSlots` MoE offload,
+    `DSpark` 3-layer MTP speculative decoding, and persistent paged SSD KV cache).
+  * Inspired the `scripts/launch_omlx_tb4.py` hook seams (`TensorFile`,
+    `ExpertOffloadPlan`, `residency`, `model_discovery`) and served as a reference
+    for DeepSeek-V4.1 checkpoint layout and quantization specifications.
+
+- DeepSeek-V4.1-Flash (https://huggingface.co/deepseek-ai and
+  https://huggingface.co/mlx-community/DeepSeek-V4.1-Flash-1017-oQ4e-mtp)
+  for the model architecture, CED attention, mHC, Engram conditional memory, and
+  DSpark multi-token prediction design.
+
+- SGLang (https://github.com/sgl-project/sglang, Apache-2.0) for the
+  `--enable-paged-experts` virtual-memory slot-bank and O(1) page-table concept
+  adapted for Apple Silicon MLX unified memory.
+
+- Apple MLX (https://github.com/ml-explore/mlx, MIT) for Apple Silicon array
+  execution and native fused `mx.gather_qmm` / `mx.quantized_matmul` kernels.

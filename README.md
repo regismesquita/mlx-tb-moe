@@ -95,6 +95,12 @@ Before touching the `432 GB` giant, we stress-tested our SGLang-style Paged Expe
 ---
 
 ### Act IV — Scaling to 748B 4-Bit (`DeepSeek-V4.1-Flash` — Modes A, B & C)
+For the `748B` runs, rather than immediately rewriting a 40-file custom model runtime from scratch, we hooked non-destructively into an unmodified installation of **[oMLX 0.8.5](https://github.com/jundot/omlx)** (Apache-2.0), which already ships fused Metal `mxfp4`/`mxfp8` `DeepSeek-V4.1` kernels, native `_ExpertSlots` in-RAM expert caching, `DSpark` 3-layer MTP speculative decoding, and a persistent paged SSD KV cache.
+
+**Exact division of labor on the `748B` runs:**
+- **`oMLX 0.8.5` (unmodified runtime):** Runs the `DeepSeek-V4.1` forward pass, `_ExpertSlots` in-RAM slot-bank, `DSpark` MTP, and paged SSD KV cache (plus direct local NVMe reads for the `80` local shards in Mode C).
+- **`mlx-tb-moe` (this repo):** Supplies the entire **multi-Mac Thunderbolt 4 storage & caching layer** underneath `oMLX` — our Rust `tb-weight-srv` (`TBMOE v1`), zero-GIL Rust `libtbmoe_client` FFI library, Mode B's bounded async Rust `NvmeSlabCache`, in-memory `scripts/launch_omlx_tb4.py` hooks that make remote shards look like local files to `oMLX` (allowing all `122.88 GB` of Engram tables to live permanently on the second Mac!), `tools/tbxfer`, and `webchat/`. *(By contrast, the 40-layer `Qwen4-35B-A3B` ablation in Act III ran **100% standalone** on our own Rust + MLX SGLang-style Paged Experts engine with **zero `oMLX`**.)*
+
 Because all `49` dense-bearing shards of `DeepSeek-V4.1-Flash-1017-oQ4e-mtp` are mixed dense+expert shards, `oMLX 0.8.5` loads the `20.37 GB` dense backbone through `TensorFile.read(key, rows=None)`. By hooking `oMLX` non-destructively in memory (`scripts/launch_omlx_tb4.py`), we booted the **748B 4-bit model on Attempt #1 with only `6.5 MB` of metadata on the M1 Max SSD** — and then benchmarked three progressively more local storage layouts:
 
 - **Mode A (Pure TB4 — Zero Local Weights):** `0 GB` of `.safetensors` on the laptop (`6.5 MB` metadata only); dense load, all cold experts, and all `122.88 GB` Engram tables stream over TB4 (`19/384` experts/layer hot in RAM).
@@ -214,6 +220,13 @@ WEBCHAT_SUMMARIZER_MODEL=Qwen4-35B-A3B-oQ4e-mtp \
 ## Deeper Reading
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Exact `DeepSeek-V4.1-Flash` byte budgets, `TBMOE v1` wire framing, SGLang Paged Experts memory model, and `oMLX` hook seams.
 - **[docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md)** — Full tables for `tbxfer`, `TBMOE v1`, 40-layer `Qwen4-35B-A3B` ablations (`v1 → v2 → v2.1`), `DeepSeek-V4.1-Flash` Modes A/B/C, the 5-turn `18.8K`-token WebChat SSD KV cache stress test, and the 64 GiB hardware roofline.
+
+## Credits & Attribution
+See **[NOTICE](NOTICE)** for full open-source attributions. In particular:
+- **[oMLX](https://github.com/jundot/omlx) (Apache-2.0)** provided the unmodified `DeepSeek-V4.1` Metal runtime, `_ExpertSlots` in-RAM slot-bank, `DSpark` MTP, and persistent paged SSD KV cache used in the Mode A/B/C benchmarks (extended across Thunderbolt 4 via our non-destructive in-memory hooks).
+- **[SGLang](https://github.com/sgl-project/sglang) (Apache-2.0)** inspired our standalone Rust + MLX Paged Experts virtual-memory slot-bank (`client-rs/` + `python/mlx_tb_moe/`).
+- **[DeepSeek-AI](https://huggingface.co/deepseek-ai)** & **[mlx-community](https://huggingface.co/mlx-community/DeepSeek-V4.1-Flash-1017-oQ4e-mtp)** for the `DeepSeek-V4.1-Flash` architecture and 4-bit MLX checkpoint.
+- **[Apple MLX](https://github.com/ml-explore/mlx) (MIT)** for Apple Silicon execution and native `mx.gather_qmm`.
 
 ## License
 [MIT](LICENSE)
