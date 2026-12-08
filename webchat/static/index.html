@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>DeepSeek WebChat</title>
+<title>mlx-tb-moe</title>
 <style>
 :root {
     color-scheme: dark;
@@ -184,14 +184,14 @@ textarea::placeholder { color: var(--subtle); }
 <body>
 <div class="app">
     <aside class="sidebar" id="sidebar" aria-label="Chats and model settings">
-        <div class="brand"><div class="brand-mark" aria-hidden="true"></div><div><strong>DeepSeek WebChat</strong><small>Local oMLX workspace</small></div></div>
+        <div class="brand"><div class="brand-mark" aria-hidden="true"></div><div><strong>mlx-tb-moe</strong><small>TB4 Paged MoE · Local Chat</small></div></div>
         <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">+</span> New Chat</button>
         <div class="history">
             <h2 class="section-label">Conversations</h2>
             <div class="history-list" id="history"></div>
         </div>
         <div class="settings">
-            <div class="status-line"><span class="dot" id="status-dot"></span><span id="status-text">Checking oMLX…</span><div class="loaded"><span class="badge" id="loaded-model" hidden></span></div></div>
+            <div class="status-line"><span class="dot" id="status-dot"></span><span id="status-text">Checking backend…</span><div class="loaded"><span class="badge" id="loaded-model" hidden></span></div></div>
             <label for="main-model">Main Model<input id="main-model" list="models" spellcheck="false" autocomplete="off"></label>
             <label for="summarizer-model">Summarizer Model<input id="summarizer-model" list="models" spellcheck="false" autocomplete="off" placeholder="Extractive brief"></label>
             <datalist id="models"></datalist>
@@ -209,7 +209,7 @@ textarea::placeholder { color: var(--subtle); }
             <div class="phase-trail" id="phase-trail"></div>
         </section>
         <div class="viewport" id="viewport">
-            <div class="welcome" id="welcome"><div class="brand-mark" aria-hidden="true"></div><h2>DeepSeek WebChat</h2><p>Start a conversation with your local model.</p></div>
+            <div class="welcome" id="welcome"><div class="brand-mark" aria-hidden="true"></div><h2>mlx-tb-moe</h2><p>Start a conversation with your local TB4 Paged MoE model.</p></div>
             <div class="messages" id="messages" hidden></div>
         </div>
         <div class="composer-area">
@@ -474,7 +474,7 @@ async function refreshModels() {
     try {
         const {models} = await api("/api/models");
         dot.className = "dot online";
-        ui["status-text"].textContent = "oMLX connected";
+        ui["status-text"].textContent = "Backend connected";
         ui["status-text"].title = state.config.omlx_url;
         const loaded = models.filter(model => model.loaded).map(model => model.id).join(", ");
         ui["loaded-model"].textContent = loaded || "No model loaded";
@@ -487,7 +487,7 @@ async function refreshModels() {
         }));
     } catch (error) {
         dot.className = "dot offline";
-        ui["status-text"].textContent = "oMLX offline";
+        ui["status-text"].textContent = "Backend offline";
         ui["status-text"].title = error.message;
         ui["loaded-model"].hidden = true;
     } finally { modelsPending = false; }
@@ -655,7 +655,7 @@ function showPhase(name, chosen) {
     const main = chosen.main_model === "DeepSeek-V4.1-Flash-1017-oQ4e-mtp" ? "DSv4.1" : chosen.main_model;
     const summary = chosen.summarizer_model === "Qwen4-35B-A3B-oQ4e-mtp" ? "Qwen4" : chosen.summarizer_model;
     const labels = {
-        queued: "Waiting for oMLX", loading_main: "Loading " + main, prefilling: "Prefilling",
+        queued: "Waiting for backend", loading_main: "Loading " + main, prefilling: "Prefilling",
         searching: "Searching Web", unloading_main: "Unloading " + main,
         loading_summarizer: "Loading " + summary, compressing: "Compressing search results",
         unloading_summarizer: "Unloading " + summary, reloading_main: "Reloading " + main + " (SSD KV Cache)",
@@ -742,7 +742,7 @@ async function attachToJob(jobId, chatId, afterSeq, message = "") {
     state.job = job;
     job.view.promptNode.hidden = !job.view.promptNode.textContent;
     if (!afterSeq) {
-        ui["phase-label"].textContent = "Waiting for oMLX";
+        ui["phase-label"].textContent = "Waiting for backend";
         ui["phase-trail"].replaceChildren();
     }
     ui.reconnect.hidden = true;

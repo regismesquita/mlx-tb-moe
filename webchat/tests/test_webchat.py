@@ -735,7 +735,7 @@ class WebChatHTTPTests(OfflineCase):
 
     def test_routes_and_graceful_model_error(self):
         with self.request("/") as response:
-            self.assertIn(b"DeepSeek WebChat", response.read())
+            self.assertIn(b"mlx-tb-moe", response.read())
             self.assertIn("connect-src 'self'", response.headers["Content-Security-Policy"])
         self.assertEqual(self.api("/api/health")[1]["status"], "ok")
         self.assertEqual(self.api("/api/config")[1]["main_model"], MAIN)
